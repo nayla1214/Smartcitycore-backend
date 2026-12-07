@@ -10,30 +10,32 @@ const ForumNotificationRead = require(
   '../models/ForumNotificationRead'
 );
 
-// Consulta únicamente comentarios de otras personas
-// en las publicaciones del usuario autenticado.
-const ownedComments = (userId, id) => {
+// Consulta comentarios de otras personas en las
+// publicaciones del usuario autenticado.
+const ownedComments = (userId, commentId) => {
   return ForoComment.findAll({
     where: {
       userId: {
         [Op.ne]: userId,
       },
 
-      ...(id === undefined
+      ...(commentId === undefined
         ? {}
-        : { id }),
+        : { id: commentId }),
     },
 
-  attributes: [
-  'id',
-  'name',
-  'role',
-],
+    // Estos campos pertenecen al comentario.
+    attributes: [
+      'id',
+      'postId',
+      'userId',
+      'content',
+      'createdAt',
+    ],
 
     include: [
       {
         model: Foro,
-
         required: true,
 
         where: {
@@ -48,12 +50,13 @@ const ownedComments = (userId, id) => {
       },
       {
         model: User,
-
         required: true,
 
+        // El nombre y el rol pertenecen al usuario.
         attributes: [
           'id',
           'name',
+          'role',
         ],
       },
     ],
@@ -65,14 +68,12 @@ const ownedComments = (userId, id) => {
   });
 };
 
+// GET /api/foro/notifications
 const getNotifications = async (req, res) => {
   try {
     const userId = req.user.id;
 
-    const [
-      comments,
-      reads,
-    ] = await Promise.all([
+    const [comments, reads] = await Promise.all([
       ownedComments(userId),
 
       ForumNotificationRead.findAll({
@@ -89,16 +90,14 @@ const getNotifications = async (req, res) => {
     ]);
 
     const readIds = new Set(
-      reads.map(
-        (row) => Number(row.commentId)
+      reads.map((row) =>
+        Number(row.commentId)
       )
     );
 
     const unreadCount = comments.filter(
       (comment) =>
-        !readIds.has(
-          Number(comment.id)
-        )
+        !readIds.has(Number(comment.id))
     ).length;
 
     const requestedOffset = Number(
@@ -114,22 +113,20 @@ const getNotifications = async (req, res) => {
     const limit = 20;
 
     const notifications = comments
-      .slice(
-        offset,
-        offset + limit
-      )
+      .slice(offset, offset + limit)
       .map((comment) => ({
         id: comment.id,
-
         postId: comment.postId,
 
         topicNumber:
           comment.Foro.topicNumber,
 
         actorName:
-        
           comment.User.name,
-actorRole: comment.User.role,
+
+        actorRole:
+          comment.User.role,
+
         content:
           comment.content,
 
@@ -146,11 +143,8 @@ actorRole: comment.User.role,
 
     return res.json({
       notifications,
-
       unreadCount,
-
       total: comments.length,
-
       offset,
 
       hasMore:
@@ -169,6 +163,7 @@ actorRole: comment.User.role,
   }
 };
 
+// POST /api/foro/notifications/:commentId/read
 const markNotificationRead = async (req, res) => {
   const id = Number(
     req.params.commentId
@@ -184,6 +179,8 @@ const markNotificationRead = async (req, res) => {
   }
 
   try {
+    // Comprueba que el comentario pertenece a una
+    // publicación del usuario que realiza la solicitud.
     const comments = await ownedComments(
       req.user.id,
       id
@@ -226,6 +223,7 @@ const markNotificationRead = async (req, res) => {
   }
 };
 
+// POST /api/foro/notifications/read-all
 const markAllNotificationsRead = async (
   req,
   res

@@ -16,6 +16,10 @@ const {
 } = require('../controllers/adminUserController');
 
 const {
+  deleteManagedAccount,
+} = require('../controllers/accountDeletionController');
+
+const {
   getStartedCourses,
   startCourse,
 } = require('../controllers/courseEnrollmentController');
@@ -95,6 +99,11 @@ router.put(
 router.put(
   '/:id/status',
   updateManagedUserStatus
+);
+
+router.post(
+  '/:id/delete',
+  deleteManagedAccount
 );
 
 router.get(

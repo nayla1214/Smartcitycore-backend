@@ -192,102 +192,510 @@ const getCourseProgress = async (req, res) => {
 };
 // POST /api/courses/:id/delete
 // Exclusivo del administrador tutor.
+// POST /api/courses/:id/delete
+// Eliminación definitiva exclusiva del administrador tutor.
 const deleteCourse = async (req, res) => {
-  try {
-    const courseId = Number(req.params.id);
+  const httpError = (status, message) => {
+    const error = new Error(message);
+    error.status = status;
+    return error;
+  };
 
-    if (!Number.isSafeInteger(courseId) || courseId < 1) {
-      return res.status(400).json({
-        message: 'El identificador del curso no es válido.',
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({
+        message:
+          'Solo el administrador tutor puede eliminar cursos.',
       });
     }
 
-    const { Certificate } = require('../models');
+    const courseId = Number(req.params.id);
+
+    if (
+      !Number.isSafeInteger(courseId) ||
+      courseId < 1
+    ) {
+      return res.status(400).json({
+        message:
+          'El identificador del curso no es válido.',
+      });
+    }
+
+    const confirmationName =
+      typeof req.body?.confirmationName === 'string'
+        ? req.body.confirmationName.trim()
+        : '';
+
+    if (!confirmationName) {
+      return res.status(400).json({
+        message:
+          'Escribe el nombre del curso para confirmar su eliminación.',
+      });
+    }
+
+    const { Op } = require('sequelize');
+
+    const {
+      User,
+      Video,
+      VideoProgress,
+      Question,
+      Option,
+      EvaluationActivity,
+      Certificate,
+      Topic,
+      CourseTeacher,
+      Foro,
+      ForoComment,
+    } = require('../models');
+
+    const ComplementaryVideo = require(
+      '../models/ComplementaryVideo'
+    );
+
+    const CourseSurvey = require(
+      '../models/CourseSurvey'
+    );
+
+    const PracticalSubmission = require(
+      '../models/PracticalSubmission'
+    );
+
+    const ReadingProgress = require(
+      '../models/ReadingProgress'
+    );
+
+    const ForumNotificationRead = require(
+      '../models/ForumNotificationRead'
+    );
 
     const result = await Course.sequelize.transaction(
+      {
+        isolationLevel: 'SERIALIZABLE',
+      },
       async (transaction) => {
-        const course = await Course.findByPk(courseId, {
+        // Vuelve a comprobar los permisos en la base de datos.
+        const actor = await User.findByPk(
+          req.user.id,
+          {
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          }
+        );
+
+        if (
+          !actor ||
+          actor.status !== true ||
+          actor.role !== 'ADMIN'
+        ) {
+          throw httpError(
+            403,
+            'Tu cuenta no tiene permisos para eliminar cursos.'
+          );
+        }
+
+        const course = await Course.findByPk(
+          courseId,
+          {
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          }
+        );
+
+        if (!course) {
+          throw httpError(
+            404,
+            'Curso no encontrado.'
+          );
+        }
+
+        if (
+          confirmationName !==
+          String(course.name).trim()
+        ) {
+          throw httpError(
+            400,
+            'El nombre escrito no coincide con el curso.'
+          );
+        }
+
+        const modules = await Module.findAll({
+          where: { courseId },
+          attributes: ['id'],
           transaction,
           lock: transaction.LOCK.UPDATE,
         });
 
-        if (!course) {
-          return {
-            status: 404,
-            message: 'Curso no encontrado.',
-          };
+        const moduleIds = modules.map(
+          (item) => item.id
+        );
+
+        const videos =
+          moduleIds.length > 0
+            ? await Video.findAll({
+                where: {
+                  moduleId: {
+                    [Op.in]: moduleIds,
+                  },
+                },
+
+                attributes: ['id'],
+                transaction,
+                lock: transaction.LOCK.UPDATE,
+              })
+            : [];
+
+        const videoIds = videos.map(
+          (item) => item.id
+        );
+
+        // Incluye evaluaciones del curso y de sus módulos.
+        const evaluations = await Evaluation.findAll({
+          where: {
+            [Op.or]: [
+              { courseId },
+
+              ...(moduleIds.length > 0
+                ? [
+                    {
+                      moduleId: {
+                        [Op.in]: moduleIds,
+                      },
+                    },
+                  ]
+                : []),
+            ],
+          },
+
+          attributes: [
+            'id',
+            'courseId',
+            'moduleId',
+          ],
+
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+
+        // Evita borrar datos si hay relaciones inconsistentes
+        // que conectan evaluaciones con otro curso.
+        const inconsistentEvaluation =
+          evaluations.some((item) => {
+            const differentCourse =
+              item.courseId !== null &&
+              item.courseId !== undefined &&
+              Number(item.courseId) !== courseId;
+
+            const differentModule =
+              item.moduleId !== null &&
+              item.moduleId !== undefined &&
+              !moduleIds.some(
+                (id) =>
+                  Number(id) === Number(item.moduleId)
+              );
+
+            return differentCourse || differentModule;
+          });
+
+        if (inconsistentEvaluation) {
+          throw httpError(
+            409,
+            'Hay evaluaciones vinculadas de forma inconsistente a otro curso. No se eliminó ningún registro.'
+          );
         }
 
-        const [
-          modules,
-          enrollments,
-          evaluations,
-          certificates,
-        ] = await Promise.all([
-          Module.count({
-            where: { courseId },
-            transaction,
-          }),
+        const evaluationIds = evaluations.map(
+          (item) => item.id
+        );
 
-          UserCourse.count({
-            where: { courseId },
-            transaction,
-          }),
+        /*
+         * Los foros actuales y las lecturas se identifican
+         * por topicNumber y corresponden al curso 1.
+         * No se borran por número de tema para otros cursos.
+         */
+        if (courseId === 1) {
+          const topicNumbers = [
+            '1.1',
+            '1.2',
+            '1.3',
+            '1.4',
+            '2.1',
+            '2.2',
+            '2.3',
+            '3.1',
+            '3.2',
+            '3.3',
+          ];
 
-          Evaluation.count({
-            where: { courseId },
-            transaction,
-          }),
+          const posts = await Foro.findAll({
+            where: {
+              topicNumber: {
+                [Op.in]: topicNumbers,
+              },
+            },
 
-          Certificate.count({
-            where: { courseId },
+            attributes: ['id'],
             transaction,
-          }),
-        ]);
+            lock: transaction.LOCK.UPDATE,
+          });
 
-        if (
-          modules > 0 ||
-          enrollments > 0 ||
-          evaluations > 0 ||
-          certificates > 0
-        ) {
-          return {
-            status: 409,
-            message:
-              'Este curso tiene módulos, participantes, evaluaciones o certificados asociados. Puedes desactivarlo desde «Editar curso» para retirarlo del catálogo y conservar sus registros.',
-          };
+          const postIds = posts.map(
+            (item) => item.id
+          );
+
+          if (postIds.length > 0) {
+            const comments = await ForoComment.findAll({
+              where: {
+                postId: {
+                  [Op.in]: postIds,
+                },
+              },
+
+              attributes: ['id'],
+              transaction,
+              lock: transaction.LOCK.UPDATE,
+            });
+
+            const commentIds = comments.map(
+              (item) => item.id
+            );
+
+            if (commentIds.length > 0) {
+              await ForumNotificationRead.destroy({
+                where: {
+                  commentId: {
+                    [Op.in]: commentIds,
+                  },
+                },
+                transaction,
+              });
+            }
+
+            await ForoComment.destroy({
+              where: {
+                postId: {
+                  [Op.in]: postIds,
+                },
+              },
+              transaction,
+            });
+
+            await Foro.destroy({
+              where: {
+                id: {
+                  [Op.in]: postIds,
+                },
+              },
+              transaction,
+            });
+          }
+
+          await ReadingProgress.destroy({
+            where: {
+              topicNumber: {
+                [Op.in]: topicNumbers,
+              },
+            },
+            transaction,
+          });
         }
 
-        await course.destroy({ transaction });
+        if (evaluationIds.length > 0) {
+          const questions = await Question.findAll({
+            where: {
+              evaluationId: {
+                [Op.in]: evaluationIds,
+              },
+            },
+
+            attributes: ['id'],
+            transaction,
+          });
+
+          const questionIds = questions.map(
+            (item) => item.id
+          );
+
+          if (questionIds.length > 0) {
+            await Option.destroy({
+              where: {
+                questionId: {
+                  [Op.in]: questionIds,
+                },
+              },
+              transaction,
+            });
+          }
+
+          await Question.destroy({
+            where: {
+              evaluationId: {
+                [Op.in]: evaluationIds,
+              },
+            },
+            transaction,
+          });
+
+          await EvaluationActivity.destroy({
+            where: {
+              evaluationId: {
+                [Op.in]: evaluationIds,
+              },
+            },
+            transaction,
+          });
+
+          await PracticalSubmission.destroy({
+            where: {
+              evaluationId: {
+                [Op.in]: evaluationIds,
+              },
+            },
+            transaction,
+          });
+
+          await EvaluationAttempt.destroy({
+            where: {
+              evaluationId: {
+                [Op.in]: evaluationIds,
+              },
+            },
+            transaction,
+          });
+
+          await Evaluation.destroy({
+            where: {
+              id: {
+                [Op.in]: evaluationIds,
+              },
+            },
+            transaction,
+          });
+        }
+
+        if (videoIds.length > 0) {
+          await VideoProgress.destroy({
+            where: {
+              videoId: {
+                [Op.in]: videoIds,
+              },
+            },
+            transaction,
+          });
+
+          await Video.destroy({
+            where: {
+              id: {
+                [Op.in]: videoIds,
+              },
+            },
+            transaction,
+          });
+        }
+
+        if (moduleIds.length > 0) {
+          await ComplementaryVideo.destroy({
+            where: {
+              moduleId: {
+                [Op.in]: moduleIds,
+              },
+            },
+            transaction,
+          });
+
+          await Topic.destroy({
+            where: {
+              moduleId: {
+                [Op.in]: moduleIds,
+              },
+            },
+            transaction,
+          });
+        }
+
+        await CourseSurvey.destroy({
+          where: { courseId },
+          transaction,
+        });
+
+        await Certificate.destroy({
+          where: { courseId },
+          transaction,
+        });
+
+        await UserCourse.destroy({
+          where: { courseId },
+          transaction,
+        });
+
+        await CourseTeacher.destroy({
+          where: { courseId },
+          transaction,
+        });
+
+        if (moduleIds.length > 0) {
+          await Module.destroy({
+            where: {
+              id: {
+                [Op.in]: moduleIds,
+              },
+            },
+            transaction,
+          });
+        }
+
+        const deletedName = course.name;
+
+        await course.destroy({
+          transaction,
+        });
 
         return {
-          status: 200,
-          message: 'Curso eliminado correctamente.',
           courseId,
+          message:
+            `El curso "${deletedName}" y sus registros asociados se eliminaron correctamente.`,
         };
       }
     );
 
-    return res.status(result.status).json({
-      message: result.message,
-      ...(result.courseId
-        ? { courseId: result.courseId }
-        : {}),
-    });
+    return res.status(200).json(result);
   } catch (error) {
-    console.error('Error eliminando curso:', error);
+    console.error(
+      'Error eliminando curso:',
+      error
+    );
+
+    if (error.status) {
+      return res.status(error.status).json({
+        message: error.message,
+      });
+    }
 
     if (
-      error.name === 'SequelizeForeignKeyConstraintError'
+      error.name ===
+      'SequelizeForeignKeyConstraintError'
     ) {
       return res.status(409).json({
         message:
-          'El curso tiene información relacionada y no puede eliminarse. Puedes desactivarlo desde «Editar curso».',
+          'Existe otra relación que impide eliminar el curso. La operación se canceló y no se eliminó ningún registro. Revisa el detalle en la terminal del backend.',
+      });
+    }
+
+    if (
+      ['40001', '40P01'].includes(
+        error.original?.code ||
+        error.parent?.code
+      )
+    ) {
+      return res.status(409).json({
+        message:
+          'El curso estaba siendo actualizado. No se completó la eliminación. Vuelve a intentarlo.',
       });
     }
 
     return res.status(500).json({
-      message: 'No se pudo eliminar el curso.',
+      message:
+        'No se pudo eliminar el curso. La operación se canceló. Revisa el error en la terminal del backend.',
     });
   }
 };
