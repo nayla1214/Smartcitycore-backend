@@ -1,3 +1,6 @@
+const {
+  ensureCertificateDocument,
+} = require('./certificateDocumentService');
 const { randomUUID } = require('node:crypto');
 const { Op } = require('sequelize');
 
@@ -125,7 +128,14 @@ const issueCourseCertificate = async (userId, courseId) => {
     );
 
     // Un certificado emitido conserva sus datos originales.
-    if (issued) return issued;
+    if (issued) {
+  await ensureCertificateDocument(
+    issued,
+    transaction
+  );
+
+  return issued;
+}
 
     const enrollment = await UserCourse.findOne({
       where: { userId, courseId },
@@ -345,7 +355,10 @@ const issueCourseCertificate = async (userId, courseId) => {
         { transaction }
       );
     }
-
+await ensureCertificateDocument(
+  certificate,
+  transaction
+);
     // Conserva final_score en escala porcentual
     // para los componentes existentes.
     await enrollment.update(
@@ -360,6 +373,50 @@ const issueCourseCertificate = async (userId, courseId) => {
   });
 };
 
+// Si falla el certificado, la evaluación aprobada
+// continúa guardada y se puede reintentar.
+const tryIssueCourseCertificate = async (
+  userId,
+  courseId = 1
+) => {
+  try {
+    const certificate =
+      await issueCourseCertificate(
+        userId,
+        courseId
+      );
+
+    return {
+      ready: true,
+      certificateId: certificate.id,
+    };
+  } catch (error) {
+    if (
+      [403, 404, 409].includes(
+        error.status
+      )
+    ) {
+      return {
+        ready: false,
+        message: error.message,
+      };
+    }
+
+    console.error(
+      'No se pudo preparar el certificado pendiente:',
+      error
+    );
+
+    return {
+      ready: false,
+      retryable: true,
+      message:
+        'Tu evaluación está guardada. Vuelve a consultar tu certificado desde Mi perfil.',
+    };
+  }
+};
+
 module.exports = {
   issueCourseCertificate,
+  tryIssueCourseCertificate,
 };

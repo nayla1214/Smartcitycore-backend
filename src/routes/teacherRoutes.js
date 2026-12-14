@@ -41,7 +41,7 @@ router.put(
   (req, res) => {
     return res.status(403).json({
       message:
-        'La información general y el nombre del curso solo pueden ser modificados por el administrador tutor.',
+        'La información general y el nombre del curso solo pueden ser modificados por el administrador.',
     });
   }
 );

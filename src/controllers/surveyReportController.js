@@ -1034,7 +1034,7 @@ async function sendReport(
     ) {
       fail(
         403,
-        'Solo el administrador tutor puede descargar estos reportes.'
+        'Solo el administrador puede descargar estos reportes.'
       );
     }
 

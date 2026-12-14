@@ -32,7 +32,7 @@ const courseAdmin = (req, res, next) => {
 
   return res.status(403).json({
     message:
-      'La gestión de cursos está disponible únicamente para el administrador tutor.',
+      'La gestión de cursos está disponible únicamente para el administrador.',
   });
 };
 

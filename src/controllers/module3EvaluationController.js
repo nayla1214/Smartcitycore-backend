@@ -7,7 +7,9 @@ const {
   EvaluationAttempt,
   UserCourse,
 } = require('../models');
-
+const {
+  tryIssueCourseCertificate,
+} = require('../services/certificateService');
 const EVALUATION_ID = 13;
 const MODULE_ID = 3;
 const COURSE_ID = 1;
@@ -425,15 +427,25 @@ const submitModule3Evaluation = async (req, res) => {
         return saved;
       }
     );
-
-    return res.status(200).json({
-      attempt,
-      passed,
-      percentage,
-      earnedScore: Number(earnedScore.toFixed(2)),
-      maximumScore,
-      review,
-    });
+// La evaluación ya quedó guardada.
+// Ahora se comprueban todos los requisitos del curso.
+const certificatePreparation = passed
+  ? await tryIssueCourseCertificate(
+      req.user.id,
+      evaluation.courseId
+    )
+  : null;
+   return res.status(200).json({
+  attempt,
+  passed,
+  percentage,
+  earnedScore: Number(
+    earnedScore.toFixed(2)
+  ),
+  maximumScore,
+  review,
+  certificatePreparation,
+});
   } catch (error) {
     return respondError(res, error);
   }
