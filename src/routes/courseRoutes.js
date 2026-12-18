@@ -13,6 +13,11 @@ const {
 } = require('../controllers/courseController');
 
 const {
+  getSchedule,
+  updateSchedule,
+} = require('../controllers/courseScheduleController');
+
+const {
   protect,
 } = require('../middlewares/authMiddleware');
 
@@ -25,10 +30,7 @@ const {
   validateCourseWrite,
 } = require('../middlewares/courseValidationMiddleware');
 
-router.get(
-  '/',
-  getCourses
-);
+router.get('/', getCourses);
 
 router.get(
   '/admin',
@@ -43,6 +45,20 @@ router.post(
   courseAdmin,
   validateCourseWrite,
   createCourse
+);
+
+router.get(
+  '/:id/schedule',
+  validateResourceId,
+  getSchedule
+);
+
+router.put(
+  '/:id/schedule',
+  protect,
+  courseAdmin,
+  validateResourceId,
+  updateSchedule
 );
 
 router.get(
@@ -66,6 +82,7 @@ router.put(
   validateCourseWrite,
   updateCourse
 );
+
 router.post(
   '/:id/delete',
   protect,
@@ -73,4 +90,5 @@ router.post(
   validateResourceId,
   deleteCourse
 );
+
 module.exports = router;

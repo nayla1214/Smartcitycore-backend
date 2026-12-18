@@ -1,29 +1,47 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/database');
 
-const Course = sequelize.define('Course', {
+const Course = sequelize.define(
+  'Course',
+  {
     id: {
-        type: DataTypes.INTEGER,
-        primaryKey: true,
-        autoIncrement: true
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
     },
+
     name: {
-        type: DataTypes.STRING,
-        allowNull: false
+      type: DataTypes.STRING,
+      allowNull: false,
     },
+
     description: {
-        type: DataTypes.TEXT
+      type: DataTypes.TEXT,
     },
+
     image_url: {
-        type: DataTypes.STRING
+      type: DataTypes.STRING,
     },
+
     status: {
-        type: DataTypes.BOOLEAN,
-        defaultValue: true
-    }
-}, {
+      type: DataTypes.BOOLEAN,
+      defaultValue: true,
+    },
+
+    start_date: {
+      type: DataTypes.DATEONLY,
+      allowNull: true,
+    },
+
+    end_date: {
+      type: DataTypes.DATEONLY,
+      allowNull: true,
+    },
+  },
+  {
     tableName: 'courses',
-    timestamps: true
-});
+    timestamps: true,
+  }
+);
 
 module.exports = Course;
